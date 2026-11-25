@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#4C33E4">
+  <title>Кабинет Арины · Кредистория · версия 4</title>
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- Экран входа по паролю. Пароль проверяется по SHA-256 из auth.js -->
+  <div class="gate" id="gate">
+    <form class="gate__card" id="gateForm" autocomplete="off" novalidate>
+      <div class="logo gate__logo">
+        <span class="logo__mark" aria-hidden="true">К</span>
+        <span class="logo__text">Кредистория</span>
+      </div>
+      <h1 class="gate__title">Вход в прототип</h1>
+      <p class="gate__sub">Демо личного кабинета: рефинансирование, версия 4 (в банки уходят только показатели). Введите пароль, который вам передали.</p>
+      <label class="gate__label" for="gatePass">Пароль</label>
+      <div class="gate__field">
+        <input type="password" id="gatePass" name="password" autocomplete="current-password" required>
+        <button type="button" class="gate__eye" id="gateEye" aria-label="Показать пароль">Показать</button>
+      </div>
+      <p class="gate__error" id="gateError" role="alert" hidden></p>
+      <label class="consent gate__remember"><input type="checkbox" id="gateRemember"> <span>Запомнить на этом устройстве на 7 дней</span></label>
+      <button class="btn btn--primary btn--lg btn--block" type="submit" id="gateSubmit">Войти</button>
+      <p class="gate__fine">Прототип с демо-данными. Реальных персональных данных здесь нет.</p>
+    </form>
+  </div>
+
+  <div id="app" hidden>
+
+  <!-- Демо-полоса: сценарии версии 4 (метрики → предложения банков со сроком действия) -->
+  <div class="demo-bar">
+    <div class="container demo-bar__in">
+      <span class="demo-bar__label">Демо · Арина · версия 4</span>
+      <label class="demo-bar__scenario">
+        <span>Сценарий</span>
+        <select id="scenario">
+          <option value="new">Первый визит, запроса ещё не было</option>
+          <option value="saved">Вернулась: есть сохранённые предложения</option>
+          <option value="expired">Вернулась: предложения истекли</option>
+          <option value="decline">Банки не дали предложений</option>
+        </select>
+      </label>
+      <label class="demo-bar__opt" title="Запасной функционал: скорее всего не войдёт в MVP"><input type="checkbox" id="optionFlag"> <span>Опцион (запасной)</span></label>
+      <button class="link-btn" id="showSurvey" type="button">Показать опрос</button>
+      <button class="link-btn" id="resetDemo" type="button">Сбросить</button>
+      <a class="link-btn" href="../refi-prototype-v2/">Предыдущая версия</a>
+    </div>
+  </div>
+
+  <header class="header">
+    <div class="container header__in">
+      <a class="logo" href="#" aria-label="Кредистория">
+        <span class="logo__mark" aria-hidden="true">К</span>
+        <span class="logo__text">Кредистория</span>
+      </a>
+      <nav class="header__nav" aria-label="Основное меню">
+        <a href="#">Кредитная история</a>
+        <a href="#">Кредитный рейтинг</a>
+        <a href="#" class="is-active">Рефинансирование</a>
+      </nav>
+      <button class="avatar" type="button" id="profileBtn" aria-expanded="false" aria-controls="profilePanel">
+        <span class="avatar__circle">АД</span>
+        <span class="avatar__name">Арина</span>
+      </button>
+    </div>
+    <div class="profile-panel" id="profilePanel" hidden></div>
+  </header>
+
+  <nav class="subnav" aria-label="Разделы кабинета">
+    <div class="container subnav__in">
+      <a href="#save" class="is-active">Экономия</a>
+      <a href="#offers">Предложения банков</a>
+      <a href="#loans">Мои кредиты <b id="navLoans">4</b></a>
+      <a href="#load">Нагрузка</a>
+      <a href="#apps">Заявки</a>
+      <a href="#history">Кто смотрел историю <b id="navHist">11</b></a>
+    </div>
+  </nav>
+
+  <main class="container main">
+
+    <!-- 1. ГЛАВНЫЙ БЛОК: сколько можно сэкономить -->
+    <section class="save" id="save" aria-labelledby="saveTitle">
+      <div class="save__top">
+        <p class="save__eyebrow" id="saveEyebrow"></p>
+        <h1 class="save__title" id="saveTitle"></h1>
+        <p class="save__source" id="saveSource"></p>
+      </div>
+
+      <div class="goal-wrap">
+        <p class="goal__q" id="goalQ">Что для вас важно? Можно выбрать несколько</p>
+        <div class="goal" role="group" aria-labelledby="goalQ" id="goalSwitch">
+          <button type="button" class="goal__btn is-active" aria-pressed="true" data-goal="pay">
+            <span class="goal__check" aria-hidden="true"></span>
+            <span><b>Меньше платёж</b><small>Платить меньше каждый месяц</small></span>
+          </button>
+          <button type="button" class="goal__btn" aria-pressed="false" data-goal="rate">
+            <span class="goal__check" aria-hidden="true"></span>
+            <span><b>Ниже ставка</b><small>Переплатить меньше за весь срок</small></span>
+          </button>
+          <button type="button" class="goal__btn" aria-pressed="false" data-goal="cash">
+            <span class="goal__check" aria-hidden="true"></span>
+            <span><b>Больше денег</b><small>Закрыть кредиты и взять сверху</small></span>
+          </button>
+        </div>
+      </div>
+
+      <div class="save__grid">
+        <div class="save__controls card">
+          <div class="field">
+            <div class="field__row">
+              <span class="field__label">Какие кредиты объединить</span>
+              <span class="muted" id="pickedSum"></span>
+            </div>
+            <ul class="pick" id="loanPick"></ul>
+            <p class="fine fine--left">Рефинансируем только потребительские кредиты наличными. Остальные кредиты показаны, потому что влияют на вашу нагрузку.</p>
+          </div>
+          <div class="field" id="cashField" hidden>
+            <label class="field__label" for="cashRange">Деньги сверху: <b id="cashOut"></b></label>
+            <input type="range" id="cashRange" min="0" step="50000" value="300000">
+            <div class="range-scale"><span>0 ₽</span><span id="cashMax"></span></div>
+          </div>
+          <div class="field">
+            <label class="field__label" for="termRange">Срок нового кредита: <b id="termOut"></b> <span class="term-hint" id="termHint"></span></label>
+            <input type="range" id="termRange" min="12" max="60" step="3" value="60">
+            <div class="range-scale"><span>1 год</span><span>5 лет</span></div>
+          </div>
+        </div>
+
+        <div class="save__result card" id="saveResult" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- Ненавязчивый опрос: кредит в банке, который клиент смотрел у нас, но оформил не по нашей ссылке -->
+    <aside class="survey card" id="survey" aria-labelledby="surveyTitle" hidden></aside>
+
+    <!-- 2. Предодобрения / банки -->
+    <section class="section" id="offers" aria-labelledby="offersTitle">
+      <div class="section__head">
+        <h2 id="offersTitle" class="h2">Предложения банков</h2>
+        <span class="muted" id="offersHint"></span>
+        <span class="section__act" id="offersAct"></span>
+      </div>
+      <div class="offers" id="offersList"></div>
+      <details class="details card" id="archiveBox" hidden>
+        <summary>Архив предложений <b class="count" id="archiveCount">0</b></summary>
+        <div class="details__body" id="archiveList"></div>
+      </details>
+    </section>
+
+    <!-- 3. Кредиты: точки входа в рефинансирование -->
+    <section class="section" id="loans" aria-labelledby="loansTitle">
+      <div class="section__head">
+        <h2 id="loansTitle" class="h2">Мои кредиты</h2>
+        <span class="muted" id="loansSummary"></span>
+      </div>
+      <div class="card table-card">
+        <div class="ltable" id="loansTable" role="table" aria-label="Действующие кредиты"></div>
+      </div>
+      <details class="details card">
+        <summary>Закрытые кредиты <b class="count">2</b></summary>
+        <div class="details__body" id="closedLoans"></div>
+      </details>
+    </section>
+
+    <!-- 4. Нагрузка -->
+    <section class="section" id="load" aria-labelledby="loadTitle">
+      <div class="section__head"><h2 id="loadTitle" class="h2">Нагрузка и рейтинг</h2></div>
+      <div class="kpis" id="kpis"></div>
+      <details class="details card">
+        <summary>Подробнее о расчётах</summary>
+        <div class="details__body" id="loadDetails"></div>
+      </details>
+    </section>
+
+    <!-- 5. Заявки + история -->
+    <div class="two-col">
+      <section class="section" id="apps" aria-labelledby="appsTitle">
+        <div class="section__head"><h2 id="appsTitle" class="h2">Мои заявки</h2></div>
+        <div class="stack" id="appsList"></div>
+      </section>
+
+      <section class="section" id="history" aria-labelledby="histTitle">
+        <div class="section__head"><h2 id="histTitle" class="h2">Кто смотрел вашу историю</h2></div>
+        <div class="card hist">
+          <div class="insight" id="histInsight"></div>
+          <div class="chips chips--sm" id="histFilter" role="tablist" aria-label="Фильтр запросов">
+            <button class="chip is-active" data-f="all" role="tab" aria-selected="true">Все <b id="hcAll"></b></button>
+            <button class="chip" data-f="ok" role="tab" aria-selected="false">Одобрено <b id="hcOk"></b></button>
+            <button class="chip" data-f="no" role="tab" aria-selected="false">Отказ <b id="hcNo"></b></button>
+          </div>
+          <ul class="timeline" id="histList"></ul>
+          <button class="btn btn--secondary btn--block" id="histMore" type="button">Показать все</button>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer__in">
+      <span>© 2026 АО «ОКБ» · Кредистория</span>
+      <span>8 800 301-13-34 · бесплатно по России</span>
+    </div>
+  </footer>
+
+  <div class="sticky-cta" id="stickyCta">
+    <div>
+      <div class="sticky-cta__label" id="stickyLabel">Экономия</div>
+      <div class="sticky-cta__value" id="stickyValue"></div>
+    </div>
+    <button class="btn btn--primary" type="button" data-start id="stickyBtn">Узнать условия банков</button>
+  </div>
+
+  <!-- Флоу запроса: проверка → ожидание ответов → выбор → переход к партнёру -->
+  <dialog class="sheet sheet--flow" id="flow" aria-labelledby="flowTitle">
+    <div class="sheet__body" id="flowBody"></div>
+  </dialog>
+
+  </div><!-- /#app -->
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+  <script src="auth.js"></script>
+</body>
+</html>
