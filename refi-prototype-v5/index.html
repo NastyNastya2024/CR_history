@@ -42,7 +42,7 @@
       <label class="demo-bar__scenario">
         <span>Сценарий</span>
         <select id="scenario">
-          <optgroup label="1. Взять новый кредит">
+          <optgroup label="1. Получить кредит (вне периметра MVP, расширение)">
             <option value="nc">1. Новый кредит (по умолчанию)</option>
             <option value="nc-saved">1а. Есть сохранённые предложения</option>
             <option value="nc-expired">1б. Предложения истекли</option>
@@ -54,6 +54,14 @@
             <option value="expired">2б. Предложения истекли</option>
             <option value="decline">2в. Банки не дали предложений</option>
           </optgroup>
+        </select>
+      </label>
+      <label class="demo-bar__scenario">
+        <span>Самозапрет</span>
+        <select id="selfBan">
+          <option value="none">Нет</option>
+          <option value="banks">Только для банков</option>
+          <option value="full">Полный запрет</option>
         </select>
       </label>
       <label class="demo-bar__opt" title="Запасной функционал: скорее всего не войдёт в MVP"><input type="checkbox" id="optionFlag"> <span>Опцион (запасной)</span></label>
@@ -185,11 +193,11 @@
               <span class="muted" id="pickedSum"></span>
             </div>
             <ul class="pick" id="loanPick"></ul>
-            <p class="fine fine--left">Рефинансируем только потребительские кредиты наличными. Остальные кредиты показаны, потому что влияют на вашу нагрузку.</p>
+            <p class="fine fine--left">Рефинансируем только потребительские кредиты наличными в рублях. Остальные кредиты показаны, потому что влияют на вашу нагрузку.</p>
           </div>
-          <div class="field" id="cashField" hidden>
-            <label class="field__label" for="cashRange">Деньги сверху: <b id="cashOut"></b></label>
-            <input type="range" id="cashRange" min="0" step="50000" value="300000">
+          <div class="field" id="cashField">
+            <label class="field__label" for="cashRange">Деньги сверху, если нужны: <b id="cashOut"></b></label>
+            <input type="range" id="cashRange" min="0" step="50000" value="0">
             <div class="range-scale"><span>0 ₽</span><span id="cashMax"></span></div>
           </div>
           <div class="field">

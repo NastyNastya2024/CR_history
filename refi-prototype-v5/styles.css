@@ -804,3 +804,16 @@ body[data-view="new"] #stickyCta, body[data-view="refi"] #ncSticky { display: no
 .max-hint { font-size: 13px; color: var(--text-2); margin-top: 8px; }
 .max-hint b { color: var(--text); }
 .max-hint[hidden] { display: none; }
+
+/* v5.1: решения встречи 02.12 — без «лучшего» предложения, самозапрет с условиями */
+.checks li.is-bad::before { content: "!"; background: #FDECEC; color: var(--no); }
+.checks li.is-bad b { color: var(--no); }
+.offer.is-picked { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-100); }
+.offer__top { margin: 0; font-size: 12px; color: var(--primary); background: var(--primary-50); padding: 6px 10px; border-radius: var(--r-sm, 8px); }
+.offer__marks { margin: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.mark { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--bg); color: var(--text-2); }
+.mark--ok { background: var(--ok-50); color: var(--ok); }
+.mark--no { background: #FDECEC; color: var(--no); }
+.offer__btns { display: flex; flex-direction: column; gap: 8px; }
+.res__main .offer__marks { margin-top: 4px; }
+.res-eyebrow .link { font-size: inherit; text-transform: none; letter-spacing: 0; }

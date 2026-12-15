@@ -48,19 +48,31 @@ window.startApp = function () {
   const pdn = pdnOf(totalPay);
 
   /* ---------- состояние ---------- */
-  const DEFAULT = { goals: ["pay"], picked: ["alfa", "tbank"], term: 60, cash: 300000, scenario: "new", offers: [], archive: [], request: null, chosen: null, leadId: null };
+  const DEFAULT = { goals: ["pay"], picked: ["alfa", "tbank"], term: 60, cash: 0, focus: null, scenario: "new", offers: [], archive: [], request: null, chosen: null, leadId: null };
   const has = (g) => S.goals.includes(g);
   const GOAL_ORDER = ["pay", "rate"];
   const todayText = new Date().toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" }).replace(/\s?г\.?$/, "");
   const S = JSON.parse(JSON.stringify(DEFAULT));
   let optionOn = false; // запасной функционал «опцион»: включается флажком в демо-полосе
+  let selfBan = "none"; // самозапрет (демо): none | banks (запрет только для банков) | full (полный запрет)
+
+  /* Самозапрет проверяется онлайн-запросом в КИ: показываем статус и условия по справочнику кодов,
+     учитываем дату вступления в силу снятия и период охлаждения. При запрете запрос банкам не уходит. */
+  const SB = { banks: { title: "Установлен самозапрет: только для банков", cond: "Банки не смогут выдать кредит, запрет не касается МФО." },
+               full: { title: "Установлен самозапрет: полный запрет", cond: "Запрет действует для банков и МФО." } };
+  function banItem() {
+    if (selfBan === "none") return `<li class="is-ok"><b>Самозапрета на кредиты нет</b><small>Проверено по КИ ${todayText}</small></li>`;
+    const b = SB[selfBan], d = D.selfBan;
+    return `<li class="is-bad"><b>${b.title}</b><small>${b.cond} Установлен ${d.since}. Снятие запрета вступает в силу не сразу: дата и период охлаждения указаны в вашей КИ. Пока запрет действует, банки откажут, поэтому запрос не отправляем. <a class="link" href="#">Как снять запрет на Госуслугах</a></small></li>`;
+  }
+  const blockedByBan = () => selfBan !== "none";
 
   /* ---------- предложения банков: хранятся, пока действуют ---------- */
   function makeOffer(b, received, validUntil, extra) {
     return Object.assign({ id: b.id, bank: b.bank, mark: b.mark, color: b.color, rate: b.offer.rate, amountMax: b.offer.amountMax, termMax: b.offer.termMax, receivedAt: received, validUntil, fresh: false, improved: false }, extra || {});
   }
   function seedScenario(sc) {
-    S.offers = []; S.archive = []; S.request = null; S.chosen = null;
+    S.offers = []; S.archive = []; S.request = null; S.chosen = null; S.focus = null;
     if (sc === "saved") S.offers = D.savedOffers.map((x) => makeOffer(bankById[x.bank], addDays(-x.receivedAgo), addDays(x.validIn)));
     if (sc === "expired") S.offers = D.savedOffers.map((x, i) => makeOffer(bankById[x.bank], addDays(-x.receivedAgo - 8), addDays(-1 - i)));
   }
@@ -69,11 +81,13 @@ window.startApp = function () {
   const ownBank = (bankName, loans) => loans.some((l) => l.bank === bankName);
   const cutoffFail = (b) => !!(b.cutoff && b.cutoff.metric === "pdn" && pdn > b.cutoff.max);
   const fits = (o, principal, loans) => o.amountMax >= principal && !ownBank(o.bank, loans);
-  function bestOffer(principal, loans) {
-    return validOffers().filter((o) => fits(o, principal, loans)).sort((a, b) => a.rate - b.rate)[0] || null;
+  // Решение встречи 02.12: «лучшее» предложение не определяем. Расчёт «сейчас → после» идёт по тому предложению,
+  // которое выбрал клиент (S.focus); пока не выбрано, показываем только текущие значения.
+  function focusOffer(principal, loans) {
+    return S.focus ? validOffers().find((o) => o.id === S.focus && fits(o, principal, loans)) || null : null;
   }
 
-  // offerOv: undefined — лучшее подходящее сохранённое предложение, null — без предложения, объект — конкретное
+  // offerOv: undefined — предложение, выбранное клиентом (или нет), null — без предложения, объект — конкретное
   function calc(offerOv, termOverride) {
     const loans = S.picked.map((id) => loanById[id]);
     if (!loans.length) return null;
@@ -82,9 +96,9 @@ window.startApp = function () {
     const curInterest = loans.reduce((s, l) => s + (l.payment * monthsLeft(l.balance, l.rate, l.payment) - l.balance), 0);
     const curMonths = Math.max(...loans.map((l) => monthsLeft(l.balance, l.rate, l.payment)));
     const curRate = loans.reduce((s, l) => s + l.balance * l.rate, 0) / base;
-    const extra = has("cash") ? S.cash : 0;
+    const extra = S.cash;
     const principal = base + extra;
-    const offer = offerOv === undefined ? bestOffer(principal, loans) : offerOv;
+    const offer = offerOv === undefined ? focusOffer(principal, loans) : offerOv;
     const out = { loans, base, curPay, curInterest, curMonths, curRate, extra, principal, offer };
     if (!offer) return out;
     const term = termOverride || Math.min(S.term, offer.termMax);
@@ -98,9 +112,18 @@ window.startApp = function () {
     });
   }
 
-  // Срок, при котором выполняются все выбранные цели (по лучшему сохранённому предложению)
+  // расчёт для подсказки по сроку: по выбранному предложению, а если не выбрано — по первому подходящему (только для подсказки)
+  function termCalc(t) {
+    const c = calc(undefined, t);
+    if (c && !c.offer) {
+      const o = validOffers().find((x) => fits(x, c.principal, c.loans));
+      if (o) return calc(o, t);
+    }
+    return c;
+  }
+  // Срок, при котором выполняются все выбранные цели
   function recommendTerm() {
-    const c0 = calc(undefined, 60);
+    const c0 = termCalc(60);
     const remain = c0 ? Math.max(12, Math.min(60, Math.ceil(c0.curMonths / 3) * 3)) : 36;
     const wantPay = has("pay"), wantRate = has("rate");
     if (wantPay && !wantRate) return { term: 60, note: "самый длинный срок — самый низкий платёж" };
@@ -108,7 +131,7 @@ window.startApp = function () {
     if (wantPay && wantRate) {
       if (c0 && c0.offer) {
         for (let t = 60; t >= 12; t -= 3) {
-          const c = calc(undefined, t);
+          const c = termCalc(t);
           if (c.payDiff > 0 && c.intDiff >= 0) return { term: t, note: "платёж ниже и переплата не растёт" };
         }
         return { term: remain, note: "обе цели сразу недостижимы — приоритет переплате" };
@@ -126,7 +149,7 @@ window.startApp = function () {
     const parts = [];
     if (has("pay")) parts.push(`${cc.payDiff >= 0 ? "−" : "+"}${short(round1k(Math.abs(cc.payDiff)))} в месяц`);
     if (has("rate")) parts.push(`${cc.intDiff >= 0 ? "−" : "+"}${short(round1k(Math.abs(cc.intDiff)))} переплаты`);
-    if (has("cash")) parts.push(`+${short(cc.extra)} на руки`);
+    if (cc.extra) parts.push(`+${short(cc.extra)} на руки`);
     return parts.join(" · ");
   }
 
@@ -139,9 +162,9 @@ window.startApp = function () {
     if (valid.length) {
       const first = valid.map((o) => o.validUntil).sort((a, b) => a - b)[0];
       $("#saveTitle").innerHTML = c && c.offer
-        ? `Лучшее предложение — ${c.offer.bank}: <span class="nowrap">${gainText(c)}</span>`
+        ? `Расчёт по предложению ${c.offer.bank}: <span class="nowrap">${gainText(c)}</span>`
         : `У вас есть предложения банков: ${valid.length}`;
-      $("#saveSource").innerHTML = `Это реальные ответы банков, а не оценка. Ближайшее предложение действует до <b>${fmtD(first)}</b>. Условия могли измениться, нажмите «Смотреть новые», чтобы обновить список.`;
+      $("#saveSource").innerHTML = `Это реальные ответы банков, а не оценка. Выберите любое: порядок в списке — только подсказка, «лучшее» мы за вас не выбираем. Ближайшее предложение действует до <b>${fmtD(first)}</b>. Условия могли измениться, нажмите «Смотреть новые», чтобы обновить список.`;
     } else if (exp.length) {
       const last = exp.map((o) => o.validUntil).sort((a, b) => b - a)[0];
       $("#saveTitle").textContent = "Прошлые предложения банков устарели";
@@ -211,7 +234,6 @@ window.startApp = function () {
     $("#termRange").value = S.term; $("#termOut").textContent = termText(S.term);
     $("#termHint").textContent = S.term === rec.term ? `· рекомендуем: ${rec.note}` : `· рекомендуем ${termText(rec.term)}`;
     $("#termHint").classList.toggle("is-off", S.term !== rec.term);
-    $("#cashField").hidden = !has("cash");
     $("#cashRange").max = D.maxExtraCash; $("#cashRange").value = S.cash;
     $("#cashOut").textContent = short(S.cash); $("#cashMax").textContent = short(D.maxExtraCash);
     $("#pickedSum").textContent = c ? `${short(c.base)} · ${short(c.curPay)}/мес` : "";
@@ -224,8 +246,9 @@ window.startApp = function () {
       return;
     }
 
-    /* Нет действующего предложения: показываем только текущую нагрузку, без оценок «сколько можно сэкономить» */
+    /* Предложение не выбрано (или предложений нет): показываем только текущую нагрузку, без оценок «сколько можно сэкономить» */
     if (!c.offer) {
+      const nOff = validOffers().length;
       const plain = (label, v, sub) => `<div class="res-tile"><span class="res-tile__label">${label}</span><span class="res-tile__value">${v}</span><span class="res-tile__sub">${sub}</span></div>`;
       const zone = pdn < 50 ? "безопасный уровень" : pdn < 80 ? "повышенная нагрузка" : "критичная нагрузка";
       $("#stickyLabel").textContent = "Платёж сейчас"; $("#stickyValue").textContent = short(c.curPay);
@@ -239,14 +262,15 @@ window.startApp = function () {
         <table class="cmp">
           <thead><tr><th></th><th>Сейчас</th><th>После рефинансирования</th></tr></thead>
           <tbody>
-            <tr><th>Платёж в месяц</th><td>${short(c.curPay)}</td><td class="is-new">покажут банки</td></tr>
-            <tr><th>Ставка, годовых</th><td>ставка ${pct(c.curRate)}<small>средняя по ${c.loans.length} ${plural(c.loans.length, "кредиту", "кредитам", "кредитам")}</small></td><td class="is-new">покажут банки</td></tr>
+            <tr><th>Платёж в месяц</th><td>${short(c.curPay)}</td><td class="is-new">${nOff ? "выберите предложение" : "покажут банки"}</td></tr>
+            <tr><th>Ставка, годовых</th><td>ставка ${pct(c.curRate)}<small>средняя по ${c.loans.length} ${plural(c.loans.length, "кредиту", "кредитам", "кредитам")}</small></td><td class="is-new">${nOff ? "выберите предложение" : "покажут банки"}</td></tr>
             <tr><th>Срок</th><td>${Math.round(c.curMonths)}${NB}мес</td><td class="is-new">${termText(S.term)}, как запросите</td></tr>
-            <tr><th>Проценты к выплате</th><td>${short(c.curInterest)}</td><td class="is-new">покажут банки</td></tr>
+            <tr><th>Проценты к выплате</th><td>${short(c.curInterest)}</td><td class="is-new">${nOff ? "выберите предложение" : "покажут банки"}</td></tr>
           </tbody>
         </table>
-        <p class="verdict verdict--info">${expiredOffers().length ? "Прошлые предложения устарели. " : ""}Выгоду покажем по реальным предложениям банков: заранее мы её не оцениваем.</p>
-        <button class="btn btn--primary btn--lg btn--block" type="button" data-start>${hasSaved ? "Смотреть новые предложения" : "Узнать условия банков"}</button>
+        <p class="verdict verdict--info">${nOff ? `Предложений банков: ${nOff}. Выберите любое в списке ниже, и мы покажем расчёт «сейчас → после». Какое «лучшее», мы за вас не решаем.` : `${expiredOffers().length ? "Прошлые предложения устарели. " : ""}Выгоду покажем по реальным предложениям банков: заранее мы её не оцениваем.`}</p>
+        ${nOff ? `<a class="btn btn--secondary btn--lg btn--block" href="#offers">К предложениям банков</a>` : ""}
+        <button class="btn ${nOff ? "btn--text" : "btn--primary btn--lg"} btn--block" type="button" data-start>${hasSaved ? "Смотреть новые предложения" : "Узнать условия банков"}</button>
         <p class="fine">Бесплатно. Банкам уйдёт только набор обезличенных показателей. Ответ обычно за 1–2 минуты.</p>`;
       return;
     }
@@ -265,7 +289,7 @@ window.startApp = function () {
       tile("pdn", "Нагрузка (ПДН)", c.pdnAfter + "%", `сейчас ${pdn}%`, c.pdnAfter <= 50);
 
     const missed = S.goals.filter((g) => !st[g].ok);
-    const goalWord = { pay: "платёж", rate: "переплата", cash: "деньги" };
+    const goalWord = { pay: "платёж", rate: "переплата" };
     let verdict;
     if (!missed.length) {
       verdict = `<p class="verdict verdict--ok">${S.goals.length > 1 ? "Все выбранные цели достигнуты при сроке " + termText(c.term) + "." : "Цель достигнута."} Банк сам погасит выбранные кредиты, останется один платёж.</p>`;
@@ -282,7 +306,7 @@ window.startApp = function () {
     const loansInt = c.loans.map((l) => `${l.bank} ${short(l.payment * monthsLeft(l.balance, l.rate, l.payment) - l.balance)} (ещё ${Math.round(monthsLeft(l.balance, l.rate, l.payment))} мес)`).join(", ");
 
     $("#saveResult").innerHTML = `
-      <p class="res-eyebrow">По предложению ${o.bank} · действует до ${fmtD(o.validUntil)}</p>
+      <p class="res-eyebrow">Расчёт по выбранному предложению: ${o.bank} · действует до ${fmtD(o.validUntil)} <button class="link" type="button" data-unfocus>Снять выбор</button> · <a class="link" href="#offers">Все предложения</a></p>
       <div class="res-tiles">${tiles}</div>
       <table class="cmp">
         <thead><tr><th></th><th>Сейчас</th><th>После</th></tr></thead>
@@ -318,6 +342,30 @@ window.startApp = function () {
   }
 
   /* ---------- 2. Предложения банков ---------- */
+  // Порядок показа (решение встречи 02.12): одна цель — первым то, что лучше подходит цели; несколько целей — без ранжирования
+  // (порядок банков в справочнике). Выбор клиента не ограничивается порядком.
+  const bankIdx = (o) => D.banks.findIndex((b) => b.id === o.id);
+  function orderOffers(valid, c) {
+    const okList = valid.filter((o) => c && fits(o, c.principal, c.loans) && o.amountMax >= c.principal);
+    const rest = valid.filter((o) => !okList.includes(o));
+    okList.sort((a, b) => bankIdx(a) - bankIdx(b)); rest.sort((a, b) => bankIdx(a) - bankIdx(b));
+    let firstFits = false;
+    if (S.goals.length === 1 && okList.length > 1) {
+      const key = S.goals[0] === "pay" ? (o) => calc(o).newPay : (o) => calc(o).refiInterest;
+      okList.sort((a, b) => key(a) - key(b));
+      firstFits = true;
+    }
+    return { list: [...okList, ...rest], firstFits };
+  }
+  // какие из выбранных целей закрывает предложение (только факт, без рейтинга)
+  function goalMarks(cc) {
+    const names = { pay: "меньше платёж", rate: "ниже переплата" };
+    const st = goalStatus(cc);
+    const yes = S.goals.filter((g) => st[g].ok).map((g) => names[g]);
+    const no = S.goals.filter((g) => !st[g].ok).map((g) => names[g]);
+    return `<p class="offer__marks">${yes.length ? `<span class="mark mark--ok">Закрывает: ${yes.join(", ")}</span>` : ""}${no.length ? `<span class="mark mark--no">Не закрывает: ${no.join(", ")}</span>` : ""}</p>`;
+  }
+
   function renderOffers() {
     const c = calc();
     const valid = validOffers(), exp = expiredOffers();
@@ -342,23 +390,27 @@ window.startApp = function () {
     } else {
       const oldest = valid.map((o) => o.receivedAt).sort((a, b) => a - b)[0];
       $("#offersHint").textContent = running ? `Обновляем: ответили ${req.answers.length} из ${req.sent.length}` : `Получены ${fmtD(oldest)} · до конца срока можно перейти в банк`;
-      $("#offersList").innerHTML = valid.slice().sort((a, b) => a.rate - b.rate).map((o) => {
+      const { list, firstFits } = orderOffers(valid, c);
+      $("#offersList").innerHTML = list.map((o, i) => {
         const own = ownBank(o.bank, c ? c.loans : []);
         const tooSmall = c && o.amountMax < c.principal;
         const dim = own || tooSmall;
         const cc = c && !dim ? calc(o) : null;
         const soon = daysLeft(o.validUntil) <= 2;
+        const picked = c && c.offer && c.offer.id === o.id;
+        const top = firstFits && i === 0 && !dim;
         let gain = "";
         if (own) gain = `<p class="offer__no">Не рефинансирует собственный кредит</p>`;
         else if (tooSmall) gain = `<p class="offer__no">Максимальная сумма ${short(o.amountMax)} меньше нужной ${short(c.principal)}</p>`;
-        else if (cc) gain = `<div class="offer__gain"><b class="pos">${gainText(cc)}</b><span>платёж ${short(cc.newPay)}/мес на ${termText(cc.term)}</span></div>`;
+        else if (cc) gain = `<div class="offer__gain"><b class="pos">${gainText(cc)}</b><span>платёж ${short(cc.newPay)}/мес на ${termText(cc.term)}</span></div>${goalMarks(cc)}`;
         return `
-        <article class="offer card ${dim ? "is-dim" : ""}">
+        <article class="offer card ${dim ? "is-dim" : ""} ${top ? "is-top" : ""} ${picked ? "is-picked" : ""}">
           <header class="offer__head">
             <span class="bank-mark bank-mark--lg" style="--bank:${o.color}">${o.mark}</span>
             <div><b>${o.bank}</b><small>Получено ${fmtD(o.receivedAt)}${o.fresh ? " · новое" : ""}${o.improved ? " · улучшено" : ""}</small></div>
             <span class="badge badge--${soon ? "warn" : "ok"}">До ${fmtD(o.validUntil)}</span>
           </header>
+          ${top ? `<p class="offer__top">Идёт первым: лучше всего подходит вашей цели. Это только порядок показа — выбрать можно любое предложение.</p>` : ""}
           <dl class="offer__facts">
             <div><dt>Ставка, годовых</dt><dd>ставка ${pct(o.rate)}</dd></div>
             <div><dt>Сумма</dt><dd>до ${short(o.amountMax)}</dd></div>
@@ -366,7 +418,12 @@ window.startApp = function () {
           </dl>
           <p class="offer__closes ${soon ? "is-soon" : ""}">${soon ? "Скоро истекает: " : "Действует: "}${leftText(o.validUntil)}</p>
           ${gain}
-          <button class="btn btn--secondary btn--block" type="button" data-go="${o.id}" ${dim ? "disabled" : ""}>Перейти на сайт банка</button>
+          <div class="offer__btns">
+            ${dim ? "" : picked
+              ? `<button class="btn btn--secondary btn--block" type="button" data-unfocus>Расчёт показан выше · снять</button>`
+              : `<button class="btn btn--secondary btn--block" type="button" data-focus="${o.id}">Показать расчёт</button>`}
+            <button class="btn ${picked ? "btn--primary" : "btn--secondary"} btn--block" type="button" data-go="${o.id}" ${dim ? "disabled" : ""}>Перейти на сайт банка</button>
+          </div>
         </article>`;
       }).join("");
     }
@@ -379,9 +436,9 @@ window.startApp = function () {
   }
 
   /* ---------- 3. Кредиты: точки входа ---------- */
-  function singleSaving(l) {
-    const o = bestOffer(l.balance, [l]);
-    return o ? { o, save: l.payment - annuity(l.balance, o.rate, 60) } : null;
+  // сколько предложений банков подходит под один этот кредит (без выбора «лучшего»)
+  function offersFor(l) {
+    return validOffers().filter((o) => fits(o, l.balance, [l]));
   }
   function renderLoans() {
     $("#loansSummary").textContent = `${short(totalDebt)} · ${short(totalPay)}/мес · средняя ставка ${pct(avgRate)}`;
@@ -396,9 +453,9 @@ window.startApp = function () {
         const can = l.refi === "can";
         let act;
         if (can) {
-          const s = singleSaving(l);
-          act = s
-            ? `<button class="entry" type="button" data-entry="${l.id}"><b>−${short(round1k(s.save))}/мес</b><span>по предложению ${s.o.bank} · посчитать</span></button>`
+          const s = offersFor(l);
+          act = s.length
+            ? `<button class="entry" type="button" data-entry="${l.id}"><b>${s.length} ${plural(s.length, "предложение", "предложения", "предложений")}</b><span>посмотреть и сравнить</span></button>`
             : `<button class="entry" type="button" data-entry="${l.id}"><b>Узнать условия</b><span>предложений пока нет</span></button>`;
         } else act = `<span class="entry-note">${l.refi === "unavailable" ? (l.refiNote || "Недоступно") : isCard && !l.balance ? "Долга нет · не рефинансируется" : "Не рефинансируется · учтён в нагрузке"}</span>`;
         const label = can ? `<i class="status status--can">Можно рефинансировать</i>` : l.refi === "unavailable" ? `<i class="status status--na">Недоступно</i>` : `<i class="status status--other">Не рефинансируется</i>`;
@@ -418,8 +475,9 @@ window.startApp = function () {
   $("#loansTable").addEventListener("click", (e) => {
     const b = e.target.closest("[data-entry]"); if (!b) return;
     S.picked = [b.dataset.entry];
+    S.focus = null;
     setGoals(["pay"]);
-    $("#save").scrollIntoView({ behavior: "smooth" });
+    $("#offers").scrollIntoView({ behavior: "smooth" });
   });
 
   /* ---------- 4. Нагрузка ---------- */
@@ -563,6 +621,9 @@ window.startApp = function () {
     }
     const go = e.target.closest("[data-go]");
     if (go) { S.chosen = go.dataset.go; openFlow("go"); }
+    const fo = e.target.closest("[data-focus]");
+    if (fo) { S.focus = fo.dataset.focus; renderAll(); $("#save").scrollIntoView({ behavior: "smooth" }); }
+    if (e.target.closest("[data-unfocus]")) { S.focus = null; renderAll(); }
     if (e.target.closest("[data-open-flow]")) {
       const r = S.request;
       openFlow(S.chosen ? "go" : r && r.answers.length < r.sent.length ? "wait" : "result");
@@ -600,14 +661,18 @@ window.startApp = function () {
           <p class="metrics__no">Если банк согласен, он назовёт условия и срок их действия. Если вам понравится предложение, вы перейдёте на сайт банка и введёте свои данные там.</p>
         </details>
         <ul class="checks">
-          <li class="is-ok"><b>Кредитная история актуальна</b><small>Обновлена сегодня</small></li>
-          <li class="is-ok"><b>Самозапрета на кредиты нет</b><small>Проверено сегодня</small></li>
+          <li class="is-ok"><b>Кредитная история актуальна</b><small>Данные на ${todayText}. Отдельно обновлять не нужно.</small></li>
+          ${banItem()}
           <li class="is-ok"><b>Закрытые кредиты отмечены закрытыми</b><small>Нашли ошибку в истории? <a class="link" href="#">Оспорить</a></small></li>
         </ul>
+        ${blockedByBan() ? `<p class="verdict verdict--warn">Запрос в банки не отправлен: при самозапрете банки откажут. После снятия запрета вернитесь сюда.</p>
+        <button class="btn btn--primary btn--lg btn--block" disabled>Отправить показатели</button>` : `
         <label class="consent"><input type="checkbox" id="consent"> <span>Согласна отправить в ${total} ${plural(total, "банк", "банка", "банков")} обезличенный набор показателей. ФИО, паспорт и телефон банкам не передаются.</span></label>
-        <button class="btn btn--primary btn--lg btn--block" id="sendReq" disabled>Отправить показатели</button>`;
-      $("#consent").addEventListener("change", (e) => ($("#sendReq").disabled = !e.target.checked));
-      $("#sendReq").addEventListener("click", sendRequest);
+        <button class="btn btn--primary btn--lg btn--block" id="sendReq" disabled>Отправить показатели</button>`}`;
+      if (!blockedByBan()) {
+        $("#consent").addEventListener("change", (e) => ($("#sendReq").disabled = !e.target.checked));
+        $("#sendReq").addEventListener("click", sendRequest);
+      }
       return;
     }
 
@@ -632,17 +697,18 @@ window.startApp = function () {
       }).join("");
       const skippedRows = req.excluded.map(({ b, reason }) =>
         `<li class="bank-st is-skip"><span class="bank-mark" style="--bank:${b.color}">${b.mark}</span><span class="bank-st__name">${b.bank}<small>${reason}</small></span><span class="badge">Не отправляли</span></li>`).join("");
-      const sorted = offers0.map((o) => ({ o, cc: calc(o) }))
-        .sort((x, y) => has("pay") ? x.cc.newPay - y.cc.newPay : x.cc.newInterest - y.cc.newInterest);
+      const ord = orderOffers(offers0, c);
+      const sorted = ord.list.map((o) => ({ o, cc: calc(o) }));
       const offers = sorted.map(({ o, cc }, i) => `
-        <li class="res ${i === 0 ? "is-best" : ""}">
+        <li class="res ${ord.firstFits && i === 0 ? "is-best" : ""}">
           <span class="bank-mark bank-mark--lg" style="--bank:${o.color}">${o.mark}</span>
           <div class="res__main">
-            <b>${o.bank}${o.fresh ? ` <span class="badge badge--primary">Новое</span>` : ""}${o.improved ? ` <span class="badge badge--ok">Улучшено</span>` : ""}${i === 0 ? ` <span class="badge badge--primary">Выгоднее всего</span>` : ""}</b>
+            <b>${o.bank}${o.fresh ? ` <span class="badge badge--primary">Новое</span>` : ""}${o.improved ? ` <span class="badge badge--ok">Улучшено</span>` : ""}${ord.firstFits && i === 0 ? ` <span class="badge badge--primary">Подходит вашей цели</span>` : ""}</b>
             <small>ставка ${pct(o.rate)} · до ${fmtD(o.validUntil)} · ${termText(cc.term)} · платёж ${short(cc.newPay)}/мес</small>
             <span class="pos res__gain">${gainText(cc)}</span>
+            ${goalMarks(cc)}
           </div>
-          <button class="btn ${i === 0 ? "btn--primary" : "btn--secondary"}" data-choose="${o.id}">Выбрать</button>
+          <button class="btn btn--secondary" data-choose="${o.id}">Выбрать</button>
         </li>`).join("");
       body.innerHTML = head(all ? "Все банки ответили" : "Собираем ответы банков", all ? "Выберите подходящее предложение или вернитесь позже" : "Обычно это занимает 1–2 минуты. Окно можно закрыть, ответы сохранятся.") + stepper(all ? 2 : 1) + `
         <div class="progress"><div class="progress__bar"><span style="width:${(done / total) * 100}%"></span></div><span class="progress__txt">Ответили ${done} из ${total}</span></div>
@@ -756,7 +822,7 @@ window.startApp = function () {
     S.leadId = "CR-" + Date.now().toString(36).toUpperCase();
     const updating = S.offers.length > 0;
     S.request = { principal: c.principal, sent, excluded, answers: [], started: Date.now(), updating };
-    S.chosen = null;
+    S.chosen = null; S.focus = null;
     S.flowStep = "wait";
     renderFlow(); renderApps(); renderHeader(); renderOffers();
     sent.forEach((b) => {
@@ -816,7 +882,7 @@ window.startApp = function () {
      Сценарий 2: «Рефинансировать кредиты» (страница версии 4, выше по коду).
      ========================================================== */
   let view = "new";
-  const ncDefaults = () => ({ scenario: "nc", amount: D.ncDefault.amount, term: D.ncDefault.term, offers: [], archive: [], request: null, chosen: null, leadId: null, flowStep: null });
+  const ncDefaults = () => ({ scenario: "nc", amount: D.ncDefault.amount, term: D.ncDefault.term, offers: [], archive: [], request: null, chosen: null, focus: null, leadId: null, flowStep: null });
   const NC = ncDefaults();
   let ncTimers = [];
   const NC_REF = [18, 25]; // ориентир для оценки нагрузки до ответов банков; это не предложение банка
@@ -842,7 +908,7 @@ window.startApp = function () {
     return Object.assign({ id: b.id, bank: b.bank, mark: b.mark, color: b.color, rate: o.rate, amountMax: o.amountMax, termMax: o.termMax, receivedAt: received, validUntil, fresh: false }, extra || {});
   }
   function ncSeed(sc) {
-    NC.offers = []; NC.archive = []; NC.request = null; NC.chosen = null;
+    NC.offers = []; NC.archive = []; NC.request = null; NC.chosen = null; NC.focus = null;
     if (sc === "nc-saved") NC.offers = D.ncSaved.map((x) => ncMakeOffer(bankById[x.bank], addDays(-x.receivedAgo), addDays(x.validIn)));
     if (sc === "nc-expired") NC.offers = D.ncSaved.map((x, i) => ncMakeOffer(bankById[x.bank], addDays(-x.receivedAgo - 8), addDays(-1 - i)));
   }
@@ -853,8 +919,6 @@ window.startApp = function () {
     const pay = annuity(NC.amount, o.rate, term);
     return { o, term, pay, over: pay * term - NC.amount, pdnAfter: pdnOf(totalPay + pay) };
   }
-  // лучшее предложение — с самым низким платежом (при одинаковом сроке это самая низкая ставка)
-  const ncKey = (cc) => cc.pay;
   // максимальная сумма, при которой нагрузка не выше 50% даже по верхней ставке ориентира
   function ncMaxSafe() {
     const r = NC_REF[1] / 1200, allowed = 0.5 * D.client.incomeCpg - totalPay;
@@ -862,7 +926,9 @@ window.startApp = function () {
     const P = (allowed * (1 - Math.pow(1 + r, -NC.term))) / r;
     return Math.max(100000, Math.min(5000000, Math.floor(P / 50000) * 50000));
   }
-  const ncBest = () => ncValid().filter((o) => o.amountMax >= NC.amount).map(ncCalcFor).sort((a, b) => ncKey(a) - ncKey(b))[0] || null;
+  // расчёт идёт по предложению, которое выбрал клиент (NC.focus); «лучшее» не определяем
+  const ncFocus = () => { const o = NC.focus && ncValid().find((x) => x.id === NC.focus && x.amountMax >= NC.amount); return o ? ncCalcFor(o) : null; };
+  const ncOrdered = (list) => list.slice().sort((a, b) => D.banks.findIndex((x) => x.id === a.id) - D.banks.findIndex((x) => x.id === b.id));
   function ncRef() {
     const lo = annuity(NC.amount, NC_REF[0], NC.term), hi = annuity(NC.amount, NC_REF[1], NC.term);
     return { lo, hi, overLo: lo * NC.term - NC.amount, overHi: hi * NC.term - NC.amount, pdnLo: pdnOf(totalPay + lo), pdnHi: pdnOf(totalPay + hi) };
@@ -876,7 +942,7 @@ window.startApp = function () {
 
   /* ---------- 1. Параметры и результат ---------- */
   function renderNc() {
-    const valid = ncValid(), exp = ncExpired(), best = ncBest();
+    const valid = ncValid(), exp = ncExpired(), best = ncFocus();
     const req = NC.request, reqDone = req && req.answers.length === req.sent.length;
     const ref = ncRef(), maxSafe = ncMaxSafe();
 
@@ -884,9 +950,9 @@ window.startApp = function () {
     if (valid.length) {
       const first = valid.map((o) => o.validUntil).sort((a, b) => a - b)[0];
       $("#ncTitle").innerHTML = best
-        ? `Лучшее предложение — ${best.o.bank}: <span class="nowrap">ставка ${pct(best.o.rate)}</span>`
+        ? `Расчёт по предложению ${best.o.bank}: <span class="nowrap">ставка ${pct(best.o.rate)}</span>`
         : `У вас есть предложения банков: ${valid.length}`;
-      $("#ncSource").innerHTML = `Это реальные ответы банков, а не оценка. Ближайшее предложение действует до <b>${fmtD(first)}</b>. Условия могли измениться, нажмите «Смотреть новые», чтобы обновить список.`;
+      $("#ncSource").innerHTML = `Это реальные ответы банков, а не оценка. Выберите любое: «лучшее» мы за вас не выбираем. Ближайшее предложение действует до <b>${fmtD(first)}</b>. Условия могли измениться, нажмите «Смотреть новые», чтобы обновить список.`;
     } else if (exp.length) {
       const last = exp.map((o) => o.validUntil).sort((a, b) => b - a)[0];
       $("#ncTitle").textContent = "Прошлые предложения банков устарели";
@@ -925,6 +991,7 @@ window.startApp = function () {
     const tile = (label, v, sub, cls, tag) => `<div class="res-tile ${cls || ""}"><span class="res-tile__label">${label}${tag ? `<i class="res-tile__tag">${tag}</i>` : ""}</span><span class="res-tile__value">${v}</span><span class="res-tile__sub">${sub}</span></div>`;
 
     if (!best) {
+      const nOff = valid.filter((o) => o.amountMax >= NC.amount).length;
       $("#ncStickyLabel").textContent = "Платёж, ориентир"; $("#ncStickyValue").textContent = rng(ref.lo, ref.hi) + NB + "₽";
       $("#ncResult").innerHTML = `
         <p class="res-eyebrow">Что ждать от кредита ${short(NC.amount)} на ${termText(NC.term)}</p>
@@ -933,8 +1000,9 @@ window.startApp = function () {
           ${tile("Ставка", `${NC_REF[0]}–${NC_REF[1]} %`, "ориентир, точную назовут банки", "")}
           ${tile("Платёж в месяц", rng(ref.lo, ref.hi), `₽ · ${short(NC.amount)} на ${termText(NC.term)}, ориентир`, "")}
         </div>
-        <p class="verdict verdict--info">${exp.length ? "Прошлые предложения устарели. " : ""}Ставку заранее мы не называем: её скажут банки. Ориентир считаем только для оценки вашей нагрузки.</p>
-        <button class="btn btn--primary btn--lg btn--block" type="button" data-nc-start>${startLabel}</button>
+        <p class="verdict verdict--info">${nOff ? `Предложений банков: ${nOff}. Выберите любое в списке ниже, и мы покажем расчёт. Какое «лучшее», мы за вас не решаем.` : `${exp.length ? "Прошлые предложения устарели. " : ""}Ставку заранее мы не называем: её скажут банки. Ориентир считаем только для оценки вашей нагрузки.`}</p>
+        ${nOff ? `<a class="btn btn--secondary btn--lg btn--block" href="#ncOffers">К предложениям банков</a>` : ""}
+        <button class="btn ${nOff ? "btn--text" : "btn--primary btn--lg"} btn--block" type="button" data-nc-start>${startLabel}</button>
         <p class="fine">Бесплатно. Банкам уйдёт только набор обезличенных показателей. Ответ обычно за 1–2 минуты.</p>`;
     } else {
       const { o } = best;
@@ -942,7 +1010,7 @@ window.startApp = function () {
       const alt = valid.filter((x) => x.id !== o.id).length;
       $("#ncStickyLabel").textContent = "Платёж в месяц"; $("#ncStickyValue").textContent = short(best.pay);
       $("#ncResult").innerHTML = `
-        <p class="res-eyebrow">По предложению ${o.bank} · действует до ${fmtD(o.validUntil)}</p>
+        <p class="res-eyebrow">Расчёт по выбранному предложению: ${o.bank} · действует до ${fmtD(o.validUntil)} <button class="link" type="button" data-nc-unfocus>Снять выбор</button> · <a class="link" href="#ncOffers">Все предложения</a></p>
         <div class="res-tiles">
           ${tile("Сумма", short(NC.amount), `банк готов дать до ${short(o.amountMax)}`, "")}
           ${tile("Ставка", pct(o.rate), `предложение ${o.bank}`, "")}
@@ -959,7 +1027,7 @@ window.startApp = function () {
             <tr><th>Нагрузка (ПДН)</th><td>${pdn}%</td><td class="is-new">${best.pdnAfter}%</td></tr>
           </tbody>
         </table>
-        <p class="verdict verdict--${z[1] === "ok" ? "ok" : "warn"}">${z[1] === "ok" ? "Нагрузка останется в безопасной зоне." : "Нагрузка вырастет выше 50%: банки могут отказать при оформлении."} ${alt ? `Есть ещё ${alt} ${plural(alt, "предложение", "предложения", "предложений")} ниже в списке.` : ""}</p>
+        <p class="verdict verdict--${z[1] === "ok" ? "ok" : "warn"}">${z[1] === "ok" ? "Нагрузка останется в безопасной зоне." : "Нагрузка вырастет выше 50%: банки могут отказать при оформлении."} ${alt ? `Есть ещё ${alt} ${plural(alt, "предложение", "предложения", "предложений")} в списке: сравните и выберите любое.` : ""}</p>
         <details class="how">
           <summary>Как мы посчитали</summary>
           <ol class="how__list">
@@ -984,15 +1052,14 @@ window.startApp = function () {
     const cans = active.filter((l) => l.refi === "can");
     if (!cans.length) { $("#ncNudge").hidden = true; return; }
     $("#ncNudge").hidden = false;
-    const c = calc();
     const sum = cans.reduce((s, l) => s + l.balance, 0), mx = Math.max(...cans.map((l) => l.rate));
-    const hasRefi = c && c.offer;
+    const nRefi = validOffers().length, hasRefi = nRefi > 0;
     $("#ncNudge").innerHTML = `
       <span class="nudge__icon" aria-hidden="true">⇄</span>
       <div class="nudge__txt">
-        <b>${hasRefi ? `По рефинансированию уже есть предложение: −${short(round1k(c.payDiff))} в месяц` : "Сначала проверьте рефинансирование"}</b>
+        <b>${hasRefi ? `По рефинансированию уже есть ${nRefi} ${plural(nRefi, "предложение", "предложения", "предложений")} банков` : "Сначала проверьте рефинансирование"}</b>
         <p>${hasRefi
-          ? `Лучшее — ${c.offer.bank}, действует до ${fmtD(c.offer.validUntil)}. Возможно, вам не нужен новый кредит: освободившихся денег в бюджете может хватить.`
+          ? `Ближайшее действует до ${fmtD(validOffers().map((o) => o.validUntil).sort((a, b) => a - b)[0])}. Возможно, вам не нужен новый кредит: освободившихся денег в бюджете может хватить.`
           : `У вас ${cans.length} ${plural(cans.length, "потребительский кредит", "потребительских кредита", "потребительских кредитов")} на ${short(sum)}, ставка до ${pct(mx)}. Если объединить их в один, платёж может снизиться, а новый кредит понадобится не всем. Условия назовут банки.`}</p>
       </div>
       <button class="btn btn--secondary" type="button" data-view-switch="refi">Открыть рефинансирование</button>`;
@@ -1024,13 +1091,14 @@ window.startApp = function () {
     } else {
       const oldest = valid.map((o) => o.receivedAt).sort((a, b) => a - b)[0];
       $("#ncOffersHint").textContent = running ? `Обновляем: ответили ${req.answers.length} из ${req.sent.length}` : `Получены ${fmtD(oldest)} · до конца срока можно перейти в банк`;
-      $("#ncOffersList").innerHTML = valid.slice().sort((a, b) => ncKey(ncCalcFor(a)) - ncKey(ncCalcFor(b))).map((o, i) => {
+      const ordered = [...ncOrdered(valid.filter((o) => o.amountMax >= NC.amount)), ...ncOrdered(valid.filter((o) => o.amountMax < NC.amount))];
+      $("#ncOffersList").innerHTML = ordered.map((o) => {
         const tooSmall = o.amountMax < NC.amount;
         const cc = ncCalcFor(o);
         const soon = daysLeft(o.validUntil) <= 2;
-        const top = i === 0 && !tooSmall;
+        const picked = NC.focus === o.id && !tooSmall;
         return `
-        <article class="offer card ${tooSmall ? "is-dim" : ""} ${top ? "is-top" : ""}">
+        <article class="offer card ${tooSmall ? "is-dim" : ""} ${picked ? "is-picked" : ""}">
           <header class="offer__head">
             <span class="bank-mark bank-mark--lg" style="--bank:${o.color}">${o.mark}</span>
             <div><b>${o.bank}</b><small>Получено ${fmtD(o.receivedAt)}${o.fresh ? " · новое" : ""}</small></div>
@@ -1044,8 +1112,13 @@ window.startApp = function () {
           <p class="offer__closes ${soon ? "is-soon" : ""}">${soon ? "Скоро истекает: " : "Действует: "}${leftText(o.validUntil)}</p>
           ${tooSmall
             ? `<p class="offer__no">Максимальная сумма ${short(o.amountMax)} меньше нужной ${short(NC.amount)}</p>`
-            : `<div class="offer__gain"><b class="pos">${short(cc.pay)}/мес${top ? " · лучшее для вас" : ""}</b><span>${termText(cc.term)} · переплата ${short(cc.over)} · нагрузка ${cc.pdnAfter}%</span></div>`}
-          <button class="btn btn--secondary btn--block" type="button" data-nc-go="${o.id}" ${tooSmall ? "disabled" : ""}>Перейти на сайт банка</button>
+            : `<div class="offer__gain"><b class="pos">${short(cc.pay)}/мес</b><span>${termText(cc.term)} · переплата ${short(cc.over)} · нагрузка ${cc.pdnAfter}%</span></div>`}
+          <div class="offer__btns">
+            ${tooSmall ? "" : picked
+              ? `<button class="btn btn--secondary btn--block" type="button" data-nc-unfocus>Расчёт показан выше · снять</button>`
+              : `<button class="btn btn--secondary btn--block" type="button" data-nc-focus="${o.id}">Показать расчёт</button>`}
+            <button class="btn ${picked ? "btn--primary" : "btn--secondary"} btn--block" type="button" data-nc-go="${o.id}" ${tooSmall ? "disabled" : ""}>Перейти на сайт банка</button>
+          </div>
         </article>`;
       }).join("");
     }
@@ -1106,6 +1179,9 @@ window.startApp = function () {
       if (r && r.answers.length < r.sent.length) return ncOpen("wait");
       ncOpen("check");
     }
+    const nf = e.target.closest("[data-nc-focus]");
+    if (nf) { NC.focus = nf.dataset.ncFocus; renderNc(); $("#nc").scrollIntoView({ behavior: "smooth" }); }
+    if (e.target.closest("[data-nc-unfocus]")) { NC.focus = null; renderNc(); }
     const go = e.target.closest("[data-nc-go]");
     if (go) { NC.chosen = go.dataset.ncGo; renderNc(); renderApps(); ncOpen("go"); }
     if (e.target.closest("[data-nc-open]")) {
@@ -1143,14 +1219,18 @@ window.startApp = function () {
           <p class="metrics__no">Если банк согласен, он назовёт условия и срок их действия. Если вам понравится предложение, вы перейдёте на сайт банка и введёте свои данные там.</p>
         </details>
         <ul class="checks">
-          <li class="is-ok"><b>Кредитная история актуальна</b><small>Обновлена сегодня</small></li>
-          <li class="is-ok"><b>Самозапрета на кредиты нет</b><small>Проверено сегодня</small></li>
+          <li class="is-ok"><b>Кредитная история актуальна</b><small>Данные на ${todayText}. Отдельно обновлять не нужно.</small></li>
+          ${banItem()}
           <li class="is-ok"><b>Закрытые кредиты отмечены закрытыми</b><small>Нашли ошибку в истории? <a class="link" href="#">Оспорить</a></small></li>
         </ul>
+        ${blockedByBan() ? `<p class="verdict verdict--warn">Запрос в банки не отправлен: при самозапрете банки откажут. После снятия запрета вернитесь сюда.</p>
+        <button class="btn btn--primary btn--lg btn--block" disabled>Отправить показатели</button>` : `
         <label class="consent"><input type="checkbox" id="ncConsent"> <span>Согласна отправить в ${total} ${plural(total, "банк", "банка", "банков")} обезличенный набор показателей. ФИО, паспорт и телефон банкам не передаются.</span></label>
-        <button class="btn btn--primary btn--lg btn--block" id="ncSend" disabled>Отправить показатели</button>`;
-      $("#ncConsent").addEventListener("change", (e) => ($("#ncSend").disabled = !e.target.checked));
-      $("#ncSend").addEventListener("click", ncSendRequest);
+        <button class="btn btn--primary btn--lg btn--block" id="ncSend" disabled>Отправить показатели</button>`}`;
+      if (!blockedByBan()) {
+        $("#ncConsent").addEventListener("change", (e) => ($("#ncSend").disabled = !e.target.checked));
+        $("#ncSend").addEventListener("click", ncSendRequest);
+      }
       return;
     }
 
@@ -1172,16 +1252,16 @@ window.startApp = function () {
       }).join("");
       const skipped = req.excluded.map(({ b, reason }) =>
         `<li class="bank-st is-skip"><span class="bank-mark" style="--bank:${b.color}">${b.mark}</span><span class="bank-st__name">${b.bank}<small>${reason}</small></span><span class="badge">Не отправляли</span></li>`).join("");
-      const sorted = fit.map(ncCalcFor).sort((x, y) => ncKey(x) - ncKey(y));
+      const sorted = ncOrdered(fit).map(ncCalcFor);
       const offers = sorted.map((cc, i) => `
-        <li class="res ${i === 0 ? "is-best" : ""}">
+        <li class="res">
           <span class="bank-mark bank-mark--lg" style="--bank:${cc.o.color}">${cc.o.mark}</span>
           <div class="res__main">
-            <b>${cc.o.bank}${cc.o.fresh ? ` <span class="badge badge--primary">Новое</span>` : ""}${i === 0 ? ` <span class="badge badge--primary">Лучшее для вас</span>` : ""}</b>
+            <b>${cc.o.bank}${cc.o.fresh ? ` <span class="badge badge--primary">Новое</span>` : ""}</b>
             <small>ставка ${pct(cc.o.rate)} · до ${fmtD(cc.o.validUntil)} · ${termText(cc.term)}</small>
             <span class="res__gain">${short(cc.pay)}/мес · переплата ${short(cc.over)}</span>
           </div>
-          <button class="btn ${i === 0 ? "btn--primary" : "btn--secondary"}" data-nc-choose="${cc.o.id}">Выбрать</button>
+          <button class="btn btn--secondary" data-nc-choose="${cc.o.id}">Выбрать</button>
         </li>`).join("");
       ncBody.innerHTML = head(all ? "Все банки ответили" : "Собираем ответы банков", all ? "Выберите подходящее предложение или вернитесь позже" : "Обычно это занимает 1–2 минуты. Окно можно закрыть, ответы сохранятся.") + stepper(all ? 2 : 1) + `
         <div class="progress"><div class="progress__bar"><span style="width:${(done / total) * 100}%"></span></div><span class="progress__txt">Ответили ${done} из ${total}</span></div>
@@ -1256,7 +1336,7 @@ window.startApp = function () {
     NC.leadId = "CR-" + Date.now().toString(36).toUpperCase();
     const updating = NC.offers.length > 0;
     NC.request = { amount: NC.amount, term: NC.term, sent, excluded, answers: [], started: Date.now(), updating };
-    NC.chosen = null; NC.flowStep = "wait";
+    NC.chosen = null; NC.focus = null; NC.flowStep = "wait";
     ncRenderFlow(); renderNc(); renderApps();
     sent.forEach((b) => {
       ncTimers.push(setTimeout(() => {
@@ -1363,13 +1443,14 @@ window.startApp = function () {
     else { S.scenario = v; seedScenario(v); S.term = recommendTerm().term; setView("refi", true); }
     renderAll();
   });
+  $("#selfBan").addEventListener("change", (e) => { selfBan = e.target.value; if (flow.open && S.flowStep === "check") renderFlow(); if (ncFlow.open && NC.flowStep === "check") ncRenderFlow(); });
   $("#optionFlag").addEventListener("change", (e) => { optionOn = e.target.checked; renderAll(); if (flow.open && (S.flowStep === "wait" || S.flowStep === "result")) renderFlow(); });
   $("#resetDemo").addEventListener("click", () => {
     timers.forEach(clearTimeout); timers = []; ncTimers.forEach(clearTimeout); ncTimers = [];
     closeFlow(); ncClose();
     Object.assign(S, JSON.parse(JSON.stringify(DEFAULT))); seedScenario("new");
     Object.assign(NC, ncDefaults()); ncSeed("nc");
-    $("#scenario").value = "nc";
+    $("#scenario").value = "nc"; selfBan = "none"; $("#selfBan").value = "none";
     setView("new", true);
     setGoals(["pay"]);
   });
