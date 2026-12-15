@@ -133,7 +133,7 @@ window.startApp = function () {
   /* ---------- 0. Заголовок ---------- */
   function renderHeader() {
     const c = calc(), valid = validOffers(), exp = expiredOffers();
-    $("#saveEyebrow").textContent = `${D.client.firstName}, данные на ${todayText}`;
+    $("#saveEyebrow").innerHTML = `${D.client.firstName}, данные на ${todayText} · <a class="link" href="#" data-view-switch="new">Нужны новые деньги? Взять новый кредит</a>`;
     const req = S.request;
     const reqDone = req && req.answers.length === req.sent.length;
     if (valid.length) {
@@ -822,16 +822,9 @@ window.startApp = function () {
   function setView(v, fromSelect) {
     view = v;
     document.body.dataset.view = v;
-    $$("#modes .mode").forEach((b) => { const on = b.dataset.view === v; b.classList.toggle("is-active", on); b.setAttribute("aria-selected", on); });
     if (!fromSelect) $("#scenario").value = v === "new" ? NC.scenario : S.scenario;
     renderAll();
   }
-  $("#modes").addEventListener("click", (e) => {
-    const b = e.target.closest(".mode"); if (!b || b.dataset.view === view) return;
-    setView(b.dataset.view);
-    $("#modes").scrollIntoView({ behavior: "smooth", block: "start" });
-  });
-
   /* ---------- предложения банков по новому кредиту ---------- */
   function ncMakeOffer(b, received, validUntil, extra) {
     const o = b.ncOffer;
@@ -992,7 +985,7 @@ window.startApp = function () {
   }
   document.addEventListener("click", (e) => {
     const sw = e.target.closest("[data-view-switch]");
-    if (sw) { setView(sw.dataset.viewSwitch); $("#modes").scrollIntoView({ behavior: "smooth", block: "start" }); }
+    if (sw) { e.preventDefault(); setView(sw.dataset.viewSwitch); window.scrollTo({ top: 0, behavior: "smooth" }); }
   });
 
   /* ---------- 2. Список предложений ---------- */
