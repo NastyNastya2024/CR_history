@@ -106,15 +106,19 @@
       </div>
 
       <div class="goal-wrap">
-        <p class="goal__q" id="ncGoalQ">Что для вас важнее?</p>
-        <div class="goal goal--two" role="group" aria-labelledby="ncGoalQ" id="ncGoalSwitch">
-          <button type="button" class="goal__btn is-active" aria-pressed="true" data-ncgoal="pay">
+        <p class="goal__q" id="ncGoalQ">Что для вас важно? Можно выбрать несколько</p>
+        <div class="goal" role="group" aria-labelledby="ncGoalQ" id="ncGoalSwitch">
+          <button type="button" class="goal__btn" aria-pressed="false" data-ncgoal="sum">
             <span class="goal__check" aria-hidden="true"></span>
-            <span><b>Меньше платёж</b><small>Растянуть срок, платить меньше в месяц</small></span>
+            <span><b>Увеличить сумму</b><small>Получить больше денег на руки</small></span>
           </button>
           <button type="button" class="goal__btn" aria-pressed="false" data-ncgoal="rate">
             <span class="goal__check" aria-hidden="true"></span>
-            <span><b>Меньше переплата</b><small>Короче срок, меньше процентов</small></span>
+            <span><b>Уменьшить ставку</b><small>Платить банку меньше процентов</small></span>
+          </button>
+          <button type="button" class="goal__btn is-active" aria-pressed="true" data-ncgoal="pay">
+            <span class="goal__check" aria-hidden="true"></span>
+            <span><b>Уменьшить платёж</b><small>Платить меньше каждый месяц</small></span>
           </button>
         </div>
       </div>
@@ -123,14 +127,15 @@
         <div class="save__controls card">
           <div class="field">
             <label class="field__label" for="ncAmount">Сумма кредита: <b id="ncAmountOut"></b></label>
-            <input type="range" id="ncAmount" min="100000" max="3000000" step="50000" value="500000">
-            <div class="range-scale"><span>100 тыс ₽</span><span>3 млн ₽</span></div>
+            <input type="range" id="ncAmount" min="100000" max="5000000" step="50000" value="500000">
+            <div class="range-scale"><span>100 тыс ₽</span><span>5 млн ₽</span></div>
             <div class="qchips" id="ncAmountChips" role="group" aria-label="Быстрый выбор суммы">
               <button type="button" class="qchip" data-v="300000">300 тыс</button>
               <button type="button" class="qchip" data-v="500000">500 тыс</button>
               <button type="button" class="qchip" data-v="1000000">1 млн</button>
               <button type="button" class="qchip" data-v="2000000">2 млн</button>
             </div>
+            <p class="max-hint" id="ncMaxHint" hidden></p>
           </div>
           <div class="field">
             <label class="field__label" for="ncTerm">Срок: <b id="ncTermOut"></b> <span class="term-hint" id="ncTermHint"></span></label>

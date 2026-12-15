@@ -760,7 +760,6 @@ body[data-view="new"] #stickyCta, body[data-view="refi"] #ncSticky { display: no
 .mode__txt b { font-size: 17px; }
 .mode__txt small { font-size: 13px; color: var(--text-2); }
 
-.goal--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 .qchips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .qchip { border: 1.5px solid var(--border); background: var(--surface); border-radius: 99px; padding: 6px 14px; font-size: 14px; font-weight: 500; }
@@ -795,8 +794,6 @@ body[data-view="new"] #stickyCta, body[data-view="refi"] #ncSticky { display: no
   .modes { grid-template-columns: 1fr; gap: 8px; }
   .mode { padding: 12px 14px; }
   .mode__icon { width: 38px; height: 38px; }
-  .goal--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .goal--two .goal__btn small { display: none; }
   .nudge { flex-direction: column; align-items: flex-start; padding: 16px; }
   .nudge .btn { width: 100%; }
 }
@@ -804,3 +801,6 @@ body[data-view="new"] #stickyCta, body[data-view="refi"] #ncSticky { display: no
 #ncResult .res-tile__value { white-space: nowrap; font-size: 20px; }
 #ncResult .res-tile.is-goal .res-tile__value { font-size: 22px; }
 @media (max-width: 760px) { .demo-bar__scenario select { max-width: 200px; } }
+.max-hint { font-size: 13px; color: var(--text-2); margin-top: 8px; }
+.max-hint b { color: var(--text); }
+.max-hint[hidden] { display: none; }
