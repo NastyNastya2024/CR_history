@@ -50,7 +50,7 @@ window.startApp = function () {
   /* ---------- состояние ---------- */
   const DEFAULT = { goals: ["pay"], picked: ["alfa", "tbank"], term: 60, cash: 300000, scenario: "new", offers: [], archive: [], request: null, chosen: null, leadId: null };
   const has = (g) => S.goals.includes(g);
-  const GOAL_ORDER = ["pay", "rate", "cash"];
+  const GOAL_ORDER = ["pay", "rate"];
   const todayText = new Date().toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" }).replace(/\s?г\.?$/, "");
   const S = JSON.parse(JSON.stringify(DEFAULT));
   let optionOn = false; // запасной функционал «опцион»: включается флажком в демо-полосе
@@ -133,7 +133,7 @@ window.startApp = function () {
   /* ---------- 0. Заголовок ---------- */
   function renderHeader() {
     const c = calc(), valid = validOffers(), exp = expiredOffers();
-    $("#saveEyebrow").innerHTML = `${D.client.firstName}, данные на ${todayText} · <a class="link" href="#" data-view-switch="new">Нужны новые деньги? Взять новый кредит</a>`;
+    $("#saveEyebrow").innerHTML = `${D.client.firstName}, данные на ${todayText}`;
     const req = S.request;
     const reqDone = req && req.answers.length === req.sent.length;
     if (valid.length) {
@@ -178,17 +178,28 @@ window.startApp = function () {
     renderAll();
   });
 
-  $("#goalSwitch").addEventListener("click", (e) => {
+  /* Общий выбор цели над обоими сценариями: 1) Получить кредит (по умолчанию), 2) Уменьшить ставку, 3) Уменьшить платёж.
+     «Получить кредит» открывает сценарий нового кредита, остальные две цели — рефинансирование (их можно выбрать вместе). */
+  function onGoalClick(e) {
     const b = e.target.closest(".goal__btn"); if (!b) return;
-    const g = b.dataset.goal;
-    let next = has(g) ? S.goals.filter((x) => x !== g) : [...S.goals, g];
+    const g = b.dataset.g;
+    if (g === "new") { if (view !== "new") setView("new"); return; }
+    if (view === "new") { setView("refi"); setGoals([g]); return; }
+    const next = has(g) ? S.goals.filter((x) => x !== g) : [...S.goals, g];
     if (!next.length) { b.classList.add("is-shake"); setTimeout(() => b.classList.remove("is-shake"), 300); return; }
     setGoals(next);
-  });
+  }
+  $("#goalSwitch").addEventListener("click", onGoalClick);
+  $("#ncGoalSwitch").addEventListener("click", onGoalClick);
+  function renderGoals() {
+    $$(".goal__btn[data-g]").forEach((x) => {
+      const g = x.dataset.g, on = g === "new" ? view === "new" : view === "refi" && has(g);
+      x.classList.toggle("is-active", on); x.setAttribute("aria-pressed", on);
+    });
+  }
   function setGoals(list) {
     S.goals = GOAL_ORDER.filter((g) => list.includes(g));
     S.term = recommendTerm().term;
-    $$(".goal__btn").forEach((x) => { const on = has(x.dataset.goal); x.classList.toggle("is-active", on); x.setAttribute("aria-pressed", on); });
     renderAll();
   }
   $("#termRange").addEventListener("input", (e) => { S.term = +e.target.value; renderSave(); renderOffers(); });
@@ -251,7 +262,7 @@ window.startApp = function () {
     const tiles =
       tile("pay", "Платёж в месяц", (c.payDiff >= 0 ? "−" : "+") + short(round1k(Math.abs(c.payDiff))), `${short(c.curPay)} → ${short(c.newPay)}`, c.payDiff > 0) +
       tile("rate", "Переплата за срок", (c.intDiff >= 0 ? "−" : "+") + short(round1k(Math.abs(c.intDiff))), `проценты ${short(c.curInterest)} → ${short(c.refiInterest)}`, c.intDiff >= 0) +
-      tile("cash", "Деньги на руки", c.extra ? "+" + short(c.extra) : "0 ₽", c.extra ? "сверх погашения кредитов" : "выберите цель «Больше денег»", c.extra > 0);
+      tile("pdn", "Нагрузка (ПДН)", c.pdnAfter + "%", `сейчас ${pdn}%`, c.pdnAfter <= 50);
 
     const missed = S.goals.filter((g) => !st[g].ok);
     const goalWord = { pay: "платёж", rate: "переплата", cash: "деньги" };
@@ -805,7 +816,7 @@ window.startApp = function () {
      Сценарий 2: «Рефинансировать кредиты» (страница версии 4, выше по коду).
      ========================================================== */
   let view = "new";
-  const ncDefaults = () => ({ scenario: "nc", goals: ["pay"], amount: D.ncDefault.amount, term: D.ncDefault.term, offers: [], archive: [], request: null, chosen: null, leadId: null, flowStep: null });
+  const ncDefaults = () => ({ scenario: "nc", amount: D.ncDefault.amount, term: D.ncDefault.term, offers: [], archive: [], request: null, chosen: null, leadId: null, flowStep: null });
   const NC = ncDefaults();
   let ncTimers = [];
   const NC_REF = [18, 25]; // ориентир для оценки нагрузки до ответов банков; это не предложение банка
@@ -842,10 +853,8 @@ window.startApp = function () {
     const pay = annuity(NC.amount, o.rate, term);
     return { o, term, pay, over: pay * term - NC.amount, pdnAfter: pdnOf(totalPay + pay) };
   }
-  const GOALS_NC = ["sum", "rate", "pay"]; // порядок: увеличить сумму, уменьшить ставку, уменьшить платёж
-  const hasG = (g) => NC.goals.includes(g);
-  // чем меньше ключ, тем лучше. Ставка важнее платежа, платёж важнее суммы; если выбрана только сумма, выигрывает больший лимит банка
-  const ncKey = (cc) => (hasG("rate") ? cc.o.rate * 1e6 + cc.pay : hasG("pay") ? cc.pay : -cc.o.amountMax);
+  // лучшее предложение — с самым низким платежом (при одинаковом сроке это самая низкая ставка)
+  const ncKey = (cc) => cc.pay;
   // максимальная сумма, при которой нагрузка не выше 50% даже по верхней ставке ориентира
   function ncMaxSafe() {
     const r = NC_REF[1] / 1200, allowed = 0.5 * D.client.incomeCpg - totalPay;
@@ -858,34 +867,18 @@ window.startApp = function () {
     const lo = annuity(NC.amount, NC_REF[0], NC.term), hi = annuity(NC.amount, NC_REF[1], NC.term);
     return { lo, hi, overLo: lo * NC.term - NC.amount, overHi: hi * NC.term - NC.amount, pdnLo: pdnOf(totalPay + lo), pdnHi: pdnOf(totalPay + hi) };
   }
-  function ncRecTerm() {
-    const s = hasG("sum"), r = hasG("rate"), p = hasG("pay");
-    if (r && !p && !s) return { term: 24, note: "короче срок — меньше процентов" };
-    if (r && p) return { term: 36, note: "компромисс между платежом и процентами" };
-    if (r && s) return { term: 48, note: "сумма растёт, проценты не слишком" };
-    if (s && !p) return { term: 84, note: "длинный срок — можно взять больше" };
-    if (s && p) return { term: 84, note: "самый длинный срок — больше сумма и ниже платёж" };
-    return { term: 60, note: "платёж ниже, переплата выше" };
-  }
 
   /* ---------- управление параметрами ---------- */
   $("#ncAmount").addEventListener("input", (e) => { NC.amount = +e.target.value; renderNc(); });
   $("#ncTerm").addEventListener("input", (e) => { NC.term = +e.target.value; renderNc(); });
   $("#ncMaxHint").addEventListener("click", (e) => { const b = e.target.closest("[data-nc-max]"); if (!b) return; NC.amount = +b.dataset.ncMax; renderNc(); });
   $("#ncAmountChips").addEventListener("click", (e) => { const b = e.target.closest(".qchip"); if (!b) return; NC.amount = +b.dataset.v; renderNc(); });
-  $("#ncGoalSwitch").addEventListener("click", (e) => {
-    const b = e.target.closest(".goal__btn"); if (!b) return;
-    const g = b.dataset.ncgoal;
-    const next = hasG(g) ? NC.goals.filter((x) => x !== g) : [...NC.goals, g];
-    if (!next.length) { b.classList.add("is-shake"); setTimeout(() => b.classList.remove("is-shake"), 300); return; }
-    NC.goals = GOALS_NC.filter((x) => next.includes(x)); NC.term = ncRecTerm().term; renderNc();
-  });
 
   /* ---------- 1. Параметры и результат ---------- */
   function renderNc() {
     const valid = ncValid(), exp = ncExpired(), best = ncBest();
     const req = NC.request, reqDone = req && req.answers.length === req.sent.length;
-    const ref = ncRef(), rec = ncRecTerm(), maxSafe = ncMaxSafe();
+    const ref = ncRef(), maxSafe = ncMaxSafe();
 
     $("#ncEyebrow").textContent = `${D.client.firstName}, данные на ${todayText}`;
     if (valid.length) {
@@ -906,12 +899,8 @@ window.startApp = function () {
       $("#ncSource").innerHTML = `Ставку мы заранее не оцениваем: условия называют сами банки. Запрос уйдёт в ${D.banks.length} банков, но только с набором обезличенных показателей — без ФИО, паспорта и телефона.`;
     }
 
-    $$("#ncGoalSwitch .goal__btn").forEach((x) => { const on = hasG(x.dataset.ncgoal); x.classList.toggle("is-active", on); x.setAttribute("aria-pressed", on); });
     $("#ncAmount").value = NC.amount; $("#ncAmountOut").textContent = short(NC.amount);
     $("#ncTerm").value = NC.term; $("#ncTermOut").textContent = termText(NC.term);
-    $("#ncTermHint").textContent = NC.term === rec.term ? `· рекомендуем: ${rec.note}` : `· рекомендуем ${termText(rec.term)}`;
-    $("#ncTermHint").classList.toggle("is-off", NC.term !== rec.term);
-    $("#ncMaxHint").hidden = !hasG("sum");
     $("#ncMaxHint").innerHTML = `По нагрузке до 50% можно взять до <b>${short(maxSafe)}</b>${NC.amount === maxSafe ? "" : ` · <button class="link" type="button" data-nc-max="${maxSafe}">Поставить максимум</button>`}`;
     $$("#ncAmountChips .qchip").forEach((b) => b.classList.toggle("is-on", +b.dataset.v === NC.amount));
 
@@ -940,9 +929,9 @@ window.startApp = function () {
       $("#ncResult").innerHTML = `
         <p class="res-eyebrow">Что ждать от кредита ${short(NC.amount)} на ${termText(NC.term)}</p>
         <div class="res-tiles">
-          ${tile("Сумма", `до ${short(maxSafe)}`, "максимум при нагрузке до 50%, ориентир", hasG("sum") ? "is-goal" : "", hasG("sum") ? "ваша цель" : "")}
-          ${tile("Ставка", `${NC_REF[0]}–${NC_REF[1]} %`, "ориентир, точную назовут банки", hasG("rate") ? "is-goal" : "", hasG("rate") ? "ваша цель" : "")}
-          ${tile("Платёж в месяц", rng(ref.lo, ref.hi), `₽ · ${short(NC.amount)} на ${termText(NC.term)}, ориентир`, hasG("pay") ? "is-goal" : "", hasG("pay") ? "ваша цель" : "")}
+          ${tile("Сумма", `до ${short(maxSafe)}`, "максимум при нагрузке до 50%, ориентир", "")}
+          ${tile("Ставка", `${NC_REF[0]}–${NC_REF[1]} %`, "ориентир, точную назовут банки", "")}
+          ${tile("Платёж в месяц", rng(ref.lo, ref.hi), `₽ · ${short(NC.amount)} на ${termText(NC.term)}, ориентир`, "")}
         </div>
         <p class="verdict verdict--info">${exp.length ? "Прошлые предложения устарели. " : ""}Ставку заранее мы не называем: её скажут банки. Ориентир считаем только для оценки вашей нагрузки.</p>
         <button class="btn btn--primary btn--lg btn--block" type="button" data-nc-start>${startLabel}</button>
@@ -955,9 +944,9 @@ window.startApp = function () {
       $("#ncResult").innerHTML = `
         <p class="res-eyebrow">По предложению ${o.bank} · действует до ${fmtD(o.validUntil)}</p>
         <div class="res-tiles">
-          ${tile("Сумма", short(NC.amount), `банк готов дать до ${short(o.amountMax)}`, hasG("sum") ? "is-goal is-good" : "", hasG("sum") ? "ваша цель" : "")}
-          ${tile("Ставка", pct(o.rate), `предложение ${o.bank}`, hasG("rate") ? "is-goal is-good" : "", hasG("rate") ? "ваша цель" : "")}
-          ${tile("Платёж в месяц", short(best.pay), `${termText(best.term)}, переплата ${short(best.over)}`, hasG("pay") ? "is-goal is-good" : "", hasG("pay") ? "ваша цель" : "")}
+          ${tile("Сумма", short(NC.amount), `банк готов дать до ${short(o.amountMax)}`, "")}
+          ${tile("Ставка", pct(o.rate), `предложение ${o.bank}`, "")}
+          ${tile("Платёж в месяц", short(best.pay), `${termText(best.term)}, переплата ${short(best.over)}`, "")}
         </div>
         <table class="cmp">
           <thead><tr><th></th><th>Сейчас</th><th>С новым кредитом</th></tr></thead>
@@ -1125,8 +1114,7 @@ window.startApp = function () {
     }
   });
 
-  const ncGoalName = { sum: "Увеличить сумму", rate: "Уменьшить ставку", pay: "Уменьшить платёж" };
-
+  
   function ncRenderFlow() {
     const head = (t, sub) => `
       <header class="flow__head">
@@ -1143,7 +1131,7 @@ window.startApp = function () {
       const metrics = D.sentMetrics.filter(([k]) => !k.startsWith("Рефинансируемые"));
       ncBody.innerHTML = head("Отправим банкам показатели", "Банки не узнают, кто вы: уходит только набор обезличенных данных") + stepper(0) + `
         <dl class="summary">
-          <div><dt>${NC.goals.length > 1 ? "Цели" : "Цель"}</dt><dd>${NC.goals.map((g) => ncGoalName[g]).join(", ")}</dd></div>
+          <div><dt>Цель</dt><dd>Получить кредит</dd></div>
           <div><dt>Сумма</dt><dd>${rub(NC.amount)}</dd></div>
           <div><dt>Срок</dt><dd>${termText(NC.term)}</dd></div>
           <div><dt>Нагрузка после</dt><dd>${rngPct(ref.pdnLo, ref.pdnHi)} <small>(сейчас ${pdn}%)</small></dd></div>
@@ -1237,7 +1225,7 @@ window.startApp = function () {
       const o = NC.offers.find((x) => x.id === NC.chosen);
       if (!o) return ncClose();
       const cc = ncCalcFor(o);
-      const url = `https://partner.example/${o.id}/credit?utm_source=credistory&utm_medium=lk&utm_campaign=new_credit_${NC.goals.join("-")}&utm_content=${o.id}&lead_id=${NC.leadId || "CR-DEMO"}`;
+      const url = `https://partner.example/${o.id}/credit?utm_source=credistory&utm_medium=lk&utm_campaign=new_credit&utm_content=${o.id}&lead_id=${NC.leadId || "CR-DEMO"}`;
       ncBody.innerHTML = head(`Переход в банк: ${o.bank}`, "Последний шаг — на сайте банка") + stepper(3) + `
         <div class="go">
           <span class="bank-mark bank-mark--lg" style="--bank:${o.color}">${o.mark}</span>
@@ -1371,7 +1359,7 @@ window.startApp = function () {
     const v = e.target.value;
     timers.forEach(clearTimeout); timers = []; ncTimers.forEach(clearTimeout); ncTimers = [];
     closeFlow(); ncClose();
-    if (v.indexOf("nc") === 0) { NC.scenario = v; ncSeed(v); NC.goals = ["pay"]; NC.amount = D.ncDefault.amount; NC.term = D.ncDefault.term; setView("new", true); }
+    if (v.indexOf("nc") === 0) { NC.scenario = v; ncSeed(v); NC.amount = D.ncDefault.amount; NC.term = D.ncDefault.term; setView("new", true); }
     else { S.scenario = v; seedScenario(v); S.term = recommendTerm().term; setView("refi", true); }
     renderAll();
   });
@@ -1394,7 +1382,7 @@ window.startApp = function () {
     });
   }
 
-  function renderAll() { renderHeader(); renderPick(); renderSave(); renderOffers(); renderLoans(); renderNc(); renderApps(); }
+  function renderAll() { renderGoals(); renderHeader(); renderPick(); renderSave(); renderOffers(); renderLoans(); renderNc(); renderApps(); }
   document.body.dataset.view = view;
   renderAll(); renderLoad(); renderHist();
 
